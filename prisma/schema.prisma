@@ -177,6 +177,9 @@ model Article {
   @@index([contactConfidence])
   @@index([sourceId, titleKey])
   @@index([sourceId, linksRefreshedAt])
+  // The daily lead digest filters on both at once; the separate indexes on
+  // status and ownerId cannot serve that as well as a composite.
+  @@index([status, ownerId])
   @@map("articles")
 }
 
