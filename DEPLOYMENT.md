@@ -59,6 +59,7 @@ Since the `.env` file is not included in the Git repo (for security), you need t
 | `SUPABASE_COLD_SERVICE_ROLE_KEY` | service_role key for the cold outreach Supabase project |
 | `SLACK_BOT_TOKEN` | Slack bot token (`xoxb-…`) for the daily lead digest. Needs the `chat:write` scope, and the app must be invited to the target channel |
 | `SLACK_CHANNEL` | Channel the digest posts to, e.g. `#sonar-pings`. For a private channel use the channel ID |
+| `SLACK_MENTION_USER_ID` | Slack user ID to @-mention in the digest, e.g. `U012L9PJ8GJ`. Falls back to the plain name if unset |
 | `SLACK_WEBHOOK_URL` | Alternative to the bot token: an Incoming Webhook URL bound to one channel. Used only if no bot token is set |
 | `LEAD_ASSIGNEE_EMAIL` | Who the daily leads are assigned to. Defaults to `jake@nautilusmarketing.digital` |
 | `DAILY_LEAD_COUNT` | How many leads to send per day. Defaults to `20` |

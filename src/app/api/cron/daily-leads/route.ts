@@ -38,15 +38,81 @@ type Lead = {
   email: string | null;
 };
 
-/** Slack message: a header plus one section per lead, well inside the 50-block cap. */
+// Rotated by day so the digest does not read like the same robot every
+// morning. Picked deterministically rather than at random, so a re-run on the
+// same day says the same thing.
+const GREETINGS = [
+  'I did the boring part. The charming part is all yours.',
+  '20 strangers who have no idea you are about to improve their week.',
+  'Found these while you were asleep. No need to thank me. But you could.',
+  'Warm from the crawler. Mind the LinkedIn.',
+  'I scraped, you schmooze. Seems a fair split.',
+  'Counted them twice. Still this many. Your move.',
+  'Fresh leads, zero small talk included. Small talk sold separately.',
+  'Coffee first, then clicking. I do not judge the order.',
+];
+
+// Genuine trivia, not invented — it is going out under the company's name
+// every morning. Only shown when the assignee is actually called Jake.
+const JAKE_FACTS = [
+  'Jake is short for Jacob, from the Hebrew Ya\u2019aqov \u2014 "heel-holder". Genesis has him gripping his twin\u2019s heel on the way out.',
+  'Jacob was the most popular boys\u2019 name in the US for fourteen straight years, 1999 to 2012.',
+  'In 1920s American slang "everything\u2019s jake" meant everything\u2019s fine. You are, definitionally, fine.',
+  'In Tudor English a "jakes" was an outhouse. Shakespeare used it. Make of that what you will.',
+  'Jacob and James are the same name \u2014 both descend from the Latin Iacobus.',
+  'The "Jake brake" on a lorry is named after Jacobs Vehicle Systems, not a man called Jake.',
+  'The Jacobites took their name from Jacobus, the Latin for James. A whole rebellion, named after a Jake.',
+  'Jacob\u2019s Ladder is a biblical dream, a flowering plant, and a folk toy. Busy name.',
+];
+
+/** Deterministic day index, so a re-run on the same day says the same thing. */
+function dayOfYear(): number {
+  const start = new Date(new Date().getFullYear(), 0, 0);
+  return Math.floor((Date.now() - start.getTime()) / 86400000);
+}
+
+function greetingForToday(): string {
+  return GREETINGS[dayOfYear() % GREETINGS.length];
+}
+
+/** Offset from the greeting so the same pairing does not recur. */
+function nameFactForToday(assignee: string): string | null {
+  if (!/\bjake\b/i.test(assignee)) return null;
+  return JAKE_FACTS[(dayOfYear() + 3) % JAKE_FACTS.length];
+}
+
+/**
+ * Slack message: a header, an @-mention with the day's greeting, then one
+ * section per lead — well inside the 50-block cap.
+ *
+ * The mention has to live in an mrkdwn section: header blocks are plain_text
+ * and render `<@U…>` literally instead of pinging anyone.
+ */
 function buildSlackMessage(leads: Lead[], assignee: string) {
+  const mentionId = process.env.SLACK_MENTION_USER_ID;
+  const who = mentionId ? `<@${mentionId}>` : assignee;
+
   return {
-    text: `${leads.length} new leads for ${assignee}`,
+    text: `${who} — ${leads.length} new leads`,
     blocks: [
       {
         type: 'header',
-        text: { type: 'plain_text', text: `${leads.length} leads for ${assignee}`, emoji: true },
+        text: { type: 'plain_text', text: `${leads.length} fresh leads 🎯`, emoji: true },
       },
+      {
+        type: 'section',
+        text: { type: 'mrkdwn', text: `${who} ${greetingForToday()}` },
+      },
+      ...(nameFactForToday(assignee)
+        ? [
+            {
+              type: 'context',
+              elements: [
+                { type: 'mrkdwn', text: `:bulb: *Today\u2019s Jake fact:* ${nameFactForToday(assignee)}` },
+              ],
+            },
+          ]
+        : []),
       ...leads.map((lead) => {
         const lines = [
           `*<${lead.url}|${lead.title.replace(/[<>&]/g, '').slice(0, 150)}>*`,
