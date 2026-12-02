@@ -19,6 +19,16 @@ const MAX_SCAN = 2000;
 const asStrings = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
 
+/** Bare domain of a source's rootUrl, for spotting the publication's own addresses. */
+function sourceDomain(rootUrl: string | undefined): string | null {
+  if (!rootUrl) return null;
+  try {
+    return new URL(rootUrl.trim()).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return null;
+  }
+}
+
 type Lead = {
   id: string;
   title: string;
@@ -203,7 +213,7 @@ export async function GET(request: NextRequest) {
         linkedinUrls: true,
         scrapedEmails: true,
         websiteEmails: true,
-        source: { select: { name: true } },
+        source: { select: { name: true, rootUrl: true } },
       },
     });
 
@@ -223,17 +233,25 @@ export async function GET(request: NextRequest) {
         });
       if (!profile) continue;
 
+      // An address on the publication's own domain is their editor, not the
+      // client — the same trap as a publisher's sitewide LinkedIn link, and
+      // handing it over would send Jake to the outlet instead of the lead.
+      const publisherDomain = sourceDomain(a.source?.rootUrl);
+      const email =
+        [a.contactEmail, ...asStrings(a.websiteEmails), ...asStrings(a.scrapedEmails)]
+          .filter((e): e is string => Boolean(e))
+          .find((e) => {
+            const domain = e.split('@')[1];
+            return Boolean(domain) && domain !== publisherDomain;
+          }) ?? null;
+
       leads.push({
         id: a.id,
         title: a.title,
         url: a.url,
         source: a.source?.name ?? '—',
         linkedin: normalizeLinkedinUrl(profile) ?? profile,
-        email:
-          a.contactEmail ??
-          asStrings(a.websiteEmails)[0] ??
-          asStrings(a.scrapedEmails)[0] ??
-          null,
+        email,
       });
     }
   }

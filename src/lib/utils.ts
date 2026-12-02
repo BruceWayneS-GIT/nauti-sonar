@@ -151,10 +151,30 @@ export function hashUrl(url: string): string {
 }
 
 /** Extract all email addresses from a string */
+// Domains that only ever appear in sample markup and placeholder copy.
+const PLACEHOLDER_EMAIL_DOMAINS = new Set([
+  'example.com', 'example.org', 'example.net', 'example.co.uk',
+  'domain.com', 'yourdomain.com', 'yoursite.com', 'email.com',
+  'test.com', 'sentry.io', 'wordpress.org',
+]);
+
 export function extractEmails(text: string): string[] {
-  const emailRegex = /[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}/g;
+  // TLD capped: unbounded, it swallows whatever follows when HTML text nodes
+  // run together with no whitespace between them.
+  const emailRegex = /[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,24}/g;
   const matches = text.match(emailRegex) || [];
-  return [...new Set(matches.map((e) => e.toLowerCase()))];
+
+  const cleaned = matches.map((raw) => {
+    // "cbjrick@calbizjournal.comEducation" — the capital is where the next
+    // text node started, so the address ends just before it.
+    const trimmed = raw.replace(/^(.*@[a-zA-Z0-9.\-]+\.[a-z]{2,})[A-Z].*$/, '$1');
+    return trimmed.toLowerCase();
+  });
+
+  return [...new Set(cleaned)].filter((email) => {
+    const domain = email.split('@')[1];
+    return Boolean(domain) && !PLACEHOLDER_EMAIL_DOMAINS.has(domain);
+  });
 }
 
 /** Normalize an email address */
