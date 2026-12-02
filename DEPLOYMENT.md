@@ -57,7 +57,9 @@ Since the `.env` file is not included in the Git repo (for security), you need t
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase **service_role** key from Dashboard → Project Settings → API. Server-side only. Required for writes to the `leads` table |
 | `SUPABASE_COLD_URL` | Second Supabase project URL — powers the cold outreach dashboard. Writes to `sales_logs` table |
 | `SUPABASE_COLD_SERVICE_ROLE_KEY` | service_role key for the cold outreach Supabase project |
-| `SLACK_WEBHOOK_URL` | Slack Incoming Webhook URL. Required for the daily lead digest (`/api/cron/daily-leads`) |
+| `SLACK_BOT_TOKEN` | Slack bot token (`xoxb-…`) for the daily lead digest. Needs the `chat:write` scope, and the app must be invited to the target channel |
+| `SLACK_CHANNEL` | Channel the digest posts to, e.g. `#sonar-pings`. For a private channel use the channel ID |
+| `SLACK_WEBHOOK_URL` | Alternative to the bot token: an Incoming Webhook URL bound to one channel. Used only if no bot token is set |
 | `LEAD_ASSIGNEE_EMAIL` | Who the daily leads are assigned to. Defaults to `jake@nautilusmarketing.digital` |
 | `DAILY_LEAD_COUNT` | How many leads to send per day. Defaults to `20` |
 | `CRON_SECRET` | Optional. If set, every `/api/cron/*` URL must include `?secret=<value>` |

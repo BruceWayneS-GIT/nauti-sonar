@@ -49,6 +49,84 @@ function buildSlackMessage(leads: Lead[], assignee: string) {
   };
 }
 
+
+type SlackMessage = ReturnType<typeof buildSlackMessage>;
+type Delivery = { ok: true } | { ok: false; error: string; status: number };
+
+/**
+ * Deliver via a bot token if one is configured, otherwise an incoming webhook.
+ *
+ * A bot token is preferred when present because it is not tied to a single
+ * channel, but it must be invited to a private channel first.
+ */
+async function postToSlack(message: SlackMessage): Promise<Delivery> {
+  const botToken = process.env.SLACK_BOT_TOKEN;
+  const channel = process.env.SLACK_CHANNEL;
+  const webhook = process.env.SLACK_WEBHOOK_URL;
+
+  if (botToken && channel) {
+    try {
+      const res = await fetch('https://slack.com/api/chat.postMessage', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          Authorization: `Bearer ${botToken}`,
+        },
+        body: JSON.stringify({ channel, ...message }),
+        signal: AbortSignal.timeout(15000),
+      });
+
+      // chat.postMessage answers 200 even when it refuses, so the body is what
+      // actually says whether the message landed.
+      const body = (await res.json()) as { ok?: boolean; error?: string };
+      if (!body.ok) {
+        const hint =
+          body.error === 'not_in_channel'
+            ? ` — invite the app to ${channel} with: /invite @Nauti Sonar`
+            : body.error === 'channel_not_found'
+              ? ` — check SLACK_CHANNEL; for a private channel use its ID, not the name`
+              : body.error === 'missing_scope'
+                ? ' — add the chat:write scope under OAuth & Permissions, then reinstall'
+                : '';
+        return { ok: false, error: `Slack refused the message: ${body.error}${hint}`, status: 502 };
+      }
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: `Could not reach Slack: ${msg}`, status: 502 };
+    }
+  }
+
+  if (webhook) {
+    try {
+      const res = await fetch(webhook, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(message),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        return {
+          ok: false,
+          error: `Slack rejected the message: HTTP ${res.status} ${text.slice(0, 200)}`,
+          status: 502,
+        };
+      }
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: `Could not reach Slack: ${msg}`, status: 502 };
+    }
+  }
+
+  return {
+    ok: false,
+    error: 'No Slack delivery configured. Set SLACK_BOT_TOKEN + SLACK_CHANNEL, or SLACK_WEBHOOK_URL.',
+    status: 500,
+  };
+}
+
 /**
  * GET /api/cron/daily-leads[?secret=CRON_SECRET][&dryRun=true]
  *
@@ -179,33 +257,11 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  const webhook = process.env.SLACK_WEBHOOK_URL;
-  if (!webhook) {
-    return NextResponse.json(
-      { error: 'SLACK_WEBHOOK_URL is not set' },
-      { status: 500 },
-    );
-  }
-
   // Post before assigning: a Slack failure must not leave articles silently
   // assigned to someone who never received them.
-  try {
-    const res = await fetch(webhook, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(buildSlackMessage(leads, assignee.name)),
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!res.ok) {
-      const body = await res.text();
-      return NextResponse.json(
-        { error: `Slack rejected the message: HTTP ${res.status} ${body.slice(0, 200)}` },
-        { status: 502 },
-      );
-    }
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ error: `Could not reach Slack: ${message}` }, { status: 502 });
+  const delivery = await postToSlack(buildSlackMessage(leads, assignee.name));
+  if (!delivery.ok) {
+    return NextResponse.json({ error: delivery.error }, { status: delivery.status });
   }
 
   let assigned = 0;
