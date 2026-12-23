@@ -63,6 +63,7 @@ Since the `.env` file is not included in the Git repo (for security), you need t
 | `SLACK_WEBHOOK_URL` | Alternative to the bot token: an Incoming Webhook URL bound to one channel. Used only if no bot token is set |
 | `LEAD_ASSIGNEE_EMAIL` | Who the daily leads are assigned to. Defaults to `jake@nautilusmarketing.digital` |
 | `DAILY_LEAD_COUNT` | How many leads to send per day. Defaults to `20` |
+| `WEEKLY_COMPANY_LEAD_LIMIT` | Max LinkedIn *company page* leads per rolling 7 days. Defaults to `10` — LinkedIn rations outreach to company pages far more tightly than to personal profiles |
 | `CRON_SECRET` | Optional. If set, every `/api/cron/*` URL must include `?secret=<value>` |
 
 Replace `YOUR_DB_USER` and `YOUR_DB_PASSWORD` with the credentials from Step 3.

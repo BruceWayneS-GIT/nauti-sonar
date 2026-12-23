@@ -10,6 +10,15 @@ const DEFAULT_ASSIGNEE = 'jake@nautilusmarketing.digital';
 // Marks the history rows this job writes, so a second run on the same day can
 // recognise its own work and refuse to hand out another batch.
 const DIGEST_NOTE = 'Assigned by the daily Slack lead digest';
+// Suffixed onto the note so company-page leads can be counted over a week
+// without re-deriving which profile was chosen at the time.
+const COMPANY_SUFFIX = ' (company page)';
+
+// LinkedIn allows far fewer outreach messages to company pages than to
+// personal profiles, so these are rationed weekly rather than daily.
+const WEEKLY_COMPANY_LIMIT = Number(process.env.WEEKLY_COMPANY_LEAD_LIMIT) || 10;
+
+const isCompanyPage = (profileKey: string) => profileKey.startsWith('linkedin.com/company/');
 
 // Candidates are scanned in pages rather than loaded wholesale — most of the
 // NEW backlog may have no contactable LinkedIn, and the table is large.
@@ -36,6 +45,8 @@ type Lead = {
   source: string;
   linkedin: string;
   email: string | null;
+  /** A company page rather than a person — rationed, and worth flagging. */
+  company: boolean;
 };
 
 // Rotated by day so the digest does not read like the same robot every
@@ -116,7 +127,8 @@ function buildSlackMessage(leads: Lead[], assignee: string) {
       ...leads.map((lead) => {
         const lines = [
           `*<${lead.url}|${lead.title.replace(/[<>&]/g, '').slice(0, 150)}>*`,
-          `${lead.source}  ·  <https://${lead.linkedin}|${lead.linkedin}>`,
+          `${lead.source}  ·  <https://${lead.linkedin}|${lead.linkedin}>` +
+            (lead.company ? '  :office:  _company page_' : ''),
         ];
         if (lead.email) lines.push(`:email: ${lead.email}`);
         return { type: 'section', text: { type: 'mrkdwn', text: lines.join('\n') } };
@@ -241,7 +253,7 @@ export async function GET(request: NextRequest) {
   startOfDay.setHours(0, 0, 0, 0);
 
   const deliveredToday = await prisma.articleStatusHistory.count({
-    where: { note: DIGEST_NOTE, createdAt: { gte: startOfDay } },
+    where: { note: { startsWith: DIGEST_NOTE }, createdAt: { gte: startOfDay } },
   });
   // Top up rather than repeat: if an earlier run managed only part of the
   // quota, a retry should deliver the balance, never a second full batch.
@@ -252,6 +264,14 @@ export async function GET(request: NextRequest) {
       reason: `${deliveredToday} leads already delivered today`,
     });
   }
+
+  // How much of the weekly company-page ration is left. Rolling seven days,
+  // not a calendar week, so the limit holds however the schedule shifts.
+  const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const companySentThisWeek = await prisma.articleStatusHistory.count({
+    where: { note: { contains: COMPANY_SUFFIX }, createdAt: { gte: weekAgo } },
+  });
+  let companyAllowance = Math.max(0, WEEKLY_COMPANY_LIMIT - companySentThisWeek);
 
   // Profiles that are not contactable: publisher footer links, and bylines
   // identified by recurring across one author's articles.
@@ -290,14 +310,25 @@ export async function GET(request: NextRequest) {
       if (leads.length >= target) break;
 
       // Same lead test the crawler and clean-linkedin apply.
-      const profile = asStrings(a.linkedinUrls)
+      const usable = asStrings(a.linkedinUrls)
         .filter(isLinkedinProfileUrl)
-        .find((u) => {
+        .filter((u) => {
           if (isAuthorLinkedinUrl(u, a.author)) return false;
           const key = normalizeLinkedinUrl(u);
           return !(key && ignoredProfiles.has(key));
         });
-      if (!profile) continue;
+      if (usable.length === 0) continue;
+
+      // Prefer a person over a company page where the article offers both —
+      // a personal profile is both a warmer approach and far less rationed.
+      const profile =
+        usable.find((u) => !isCompanyPage(normalizeLinkedinUrl(u) ?? u)) ?? usable[0];
+      const company = isCompanyPage(normalizeLinkedinUrl(profile) ?? profile);
+
+      // Out of company-page allowance: leave this one for a later week rather
+      // than spending outreach Jake cannot make.
+      if (company && companyAllowance <= 0) continue;
+      if (company) companyAllowance--;
 
       // An address on the publication's own domain is their editor, not the
       // client — the same trap as a publisher's sitewide LinkedIn link, and
@@ -318,6 +349,7 @@ export async function GET(request: NextRequest) {
         source: a.source?.name ?? '—',
         linkedin: normalizeLinkedinUrl(profile) ?? profile,
         email,
+        company,
       });
     }
   }
@@ -335,8 +367,16 @@ export async function GET(request: NextRequest) {
       dryRun: true,
       wouldSend: leads.length,
       assignee: assignee.name,
+      companyPages: leads.filter((l) => l.company).length,
+      companyAllowanceLeftThisWeek: companyAllowance,
       scanned,
-      leads: leads.map((l) => ({ title: l.title, source: l.source, linkedin: l.linkedin, email: l.email })),
+      leads: leads.map((l) => ({
+        title: l.title,
+        source: l.source,
+        linkedin: l.linkedin,
+        email: l.email,
+        type: l.company ? 'company page' : 'person',
+      })),
       note: 'Nothing posted or assigned. Remove dryRun to deliver.',
     });
   }
@@ -361,7 +401,7 @@ export async function GET(request: NextRequest) {
           fromStatus: 'NEW',
           toStatus: 'READY',
           changedBy: assignee.id,
-          note: DIGEST_NOTE,
+          note: lead.company ? DIGEST_NOTE + COMPANY_SUFFIX : DIGEST_NOTE,
         },
       });
       assigned++;
@@ -374,6 +414,8 @@ export async function GET(request: NextRequest) {
     sent: leads.length,
     assigned,
     assignee: assignee.name,
+    companyPages: leads.filter((l) => l.company).length,
+    companyAllowanceLeftThisWeek: companyAllowance,
     scanned,
     titles: leads.map((l) => l.title),
   });
